@@ -37,7 +37,7 @@ DEFAULT_CONFIG = {
         "rv": False,
         "camera": False,
     },
-    "camera_button_threshold": 32000,
+    "camera_deadzone": 1500,
     "verbose": False,
 }
 
@@ -272,6 +272,36 @@ def parse_axis(raw_bytes, invert=False):
     return -value if invert else value
 
 
+CAMERA_AXIS_MAX = 32767
+
+
+def camera_to_triggers(value, deadzone):
+    """Map the spring-loaded camera wheel's signed axis value to a pair of
+    analog trigger levels.
+
+    `value` is the same -32768..32767 range produced by parse_axis(). The
+    wheel is centered (and returns to 0) at rest, so small values around
+    zero are noise and get clamped by `deadzone`. Past the deadzone, the
+    remaining travel is rescaled to 0.0-1.0 so the full trigger range is
+    reachable even though the first bit of rotation is eaten by the
+    deadzone.
+
+    Returns (left_trigger, right_trigger) floats in [0.0, 1.0]; exactly one
+    of the two is non-zero at a time (rotate left -> left trigger, rotate
+    right -> right trigger).
+    """
+    if abs(value) <= deadzone:
+        return 0.0, 0.0
+
+    span = CAMERA_AXIS_MAX - deadzone
+    magnitude = (abs(value) - deadzone) / span
+    magnitude = min(1.0, max(0.0, magnitude))
+
+    if value > 0:
+        return 0.0, magnitude
+    return magnitude, 0.0
+
+
 def run():
     print(f"app version: {APP_VERSION}\n")
     gamepad = vg.VX360Gamepad()
@@ -288,21 +318,16 @@ def run():
 
     state = {"lh": 0, "lv": 0, "rh": 0, "rv": 0, "camera": 0}
     invert = CONFIG.get("axis_invert", {})
-    cam_threshold = int(CONFIG.get("camera_button_threshold", 32000))
+    cam_deadzone = int(CONFIG.get("camera_deadzone", 1500))
 
     def pump_gamepad():
         while True:
             time.sleep(0.1)
             gamepad.left_joystick(int(state["lh"]), int(state["lv"]))
             gamepad.right_joystick(int(state["rh"]), int(state["rv"]))
-            cam = state["camera"]
-            if cam > cam_threshold:
-                gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_Y)
-            elif cam < -cam_threshold:
-                gamepad.press_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_B)
-            else:
-                gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_Y)
-                gamepad.release_button(vg.XUSB_BUTTON.XUSB_GAMEPAD_B)
+            left_trigger, right_trigger = camera_to_triggers(state["camera"], cam_deadzone)
+            gamepad.left_trigger_float(value_float=left_trigger)
+            gamepad.right_trigger_float(value_float=right_trigger)
             gamepad.update()
 
     Thread(target=pump_gamepad, daemon=True).start()
