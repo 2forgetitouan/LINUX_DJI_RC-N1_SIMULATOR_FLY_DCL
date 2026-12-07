@@ -16,6 +16,6 @@
         "rv": false,
         "camera": false
     },
-    "camera_button_threshold": 32000,
+    "camera_deadzone": 1500,
     "verbose": false
 }
